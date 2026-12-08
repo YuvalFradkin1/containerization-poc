@@ -83,6 +83,18 @@ jobs:
           grep -n "extractContents\|ArchiveReader" \
             containerization/Sources/Containerization/Image/Unpacker/EXT4Unpacker.swift || true
 
+      # ── Patch Mount.swift (UInt32→Flag cast on Swift 6.4 / Ubuntu) ─────────────
+      # ContainerizationOS/Mount/Mount.swift defines Flag=Int but Glibc on this
+      # Swift 6.4 runner exposes MS_* constants as UInt32, causing a type error.
+      # This one-line patch widens the typealias so the whole package compiles.
+      # It does NOT touch ContainerizationArchive or the PoC test file.
+      - name: Patch ContainerizationOS Mount.swift for Swift 6.4 Linux
+        run: |
+          sed -i 's/internal typealias Flag = Int$/internal typealias Flag = UInt/' \
+            containerization/Sources/ContainerizationOS/Mount/Mount.swift
+          echo "=== Patched Flag typealias ==="
+          grep -n "typealias Flag" containerization/Sources/ContainerizationOS/Mount/Mount.swift
+
       # ── Install PoC test ──────────────────────────────────────────────────────
       - name: Install PoC Swift test
         run: |
@@ -99,6 +111,7 @@ jobs:
 
       # ── L2/L3: Run PoC — no continue-on-error ────────────────────────────────
       - name: "L2/L3: Run ArchiveSymlinkEscapeTest (dynamic proof)"
+        shell: bash
         run: |
           cd containerization
           swift test --filter ContainerizationArchiveTests.ArchiveSymlinkEscapeTest 2>&1 | tee /tmp/poc_output.txt
