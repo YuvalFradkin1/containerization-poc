@@ -86,8 +86,8 @@ jobs:
       # ── Install PoC test ──────────────────────────────────────────────────────
       - name: Install PoC Swift test
         run: |
-          cp poc/Tests/ContainerizationOCITests/ArchiveSymlinkEscapeTest.swift \
-             containerization/Tests/ContainerizationOCITests/ArchiveSymlinkEscapeTest.swift
+          cp poc/Tests/ContainerizationArchiveTests/ArchiveSymlinkEscapeTest.swift \
+             containerization/Tests/ContainerizationArchiveTests/ArchiveSymlinkEscapeTest.swift
 
       # ── Write host sentinel file ──────────────────────────────────────────────
       - name: Write host sentinel file
@@ -101,7 +101,7 @@ jobs:
       - name: "L2/L3: Run ArchiveSymlinkEscapeTest (dynamic proof)"
         run: |
           cd containerization
-          swift test --filter ArchiveSymlinkEscapeTest 2>&1 | tee /tmp/poc_output.txt
+          swift test --target ContainerizationArchiveTests --filter ArchiveSymlinkEscapeTest 2>&1 | tee /tmp/poc_output.txt
           exit ${PIPESTATUS[0]}
 
       # ── Verdict ───────────────────────────────────────────────────────────────
