@@ -101,7 +101,7 @@ jobs:
       - name: "L2/L3: Run ArchiveSymlinkEscapeTest (dynamic proof)"
         run: |
           cd containerization
-          swift test --target ContainerizationArchiveTests --filter ArchiveSymlinkEscapeTest 2>&1 | tee /tmp/poc_output.txt
+          swift test --filter ContainerizationArchiveTests.ArchiveSymlinkEscapeTest 2>&1 | tee /tmp/poc_output.txt
           exit ${PIPESTATUS[0]}
 
       # ── Verdict ───────────────────────────────────────────────────────────────
