@@ -27,17 +27,19 @@ jobs:
       - name: Verify Swift version
         run: swift --version
 
+      # ── L1-A: Static evidence — Reader has ZERO containment guard ───────────
       - name: "L1-A: Reader has NO containment guard on symlink target"
         run: |
-          echo "=== ArchiveReader.swift — symlink handling ==="
+          echo "=== ArchiveReader.swift — symlink handling lines ==="
           grep -n "symbolicLink\|symlinkat\|targetPath\|resolvedFull\|starts(with\|hasPrefix" \
             containerization/Sources/ContainerizationArchive/ArchiveReader.swift || true
           echo ""
-          echo "=== symbolicLink case block (full) ==="
-          awk '/case \.symbolicLink/,/^[[:space:]]*}/' \
+          echo "=== Full symbolicLink case block ==="
+          awk '/case \.symbolicLink/,/^[[:space:]]*[})]/' \
             containerization/Sources/ContainerizationArchive/ArchiveReader.swift | head -40
 
-      - name: "L1-B: Writer HAS guard – FilePath.appending breaks it for absolute targets"
+      # ── L1-B: Static evidence — Writer HAS guard (but broken for abs targets) ─
+      - name: "L1-B: Writer HAS guard – line numbers"
         run: |
           echo "=== ArchiveWriter.swift — containment guard lines ==="
           grep -n "resolvedFull\|starts(with\|hasPrefix\|appending\|symbolicLink\|targetPath" \
@@ -47,26 +49,47 @@ jobs:
           awk '/resolvedFull/,/throw/' \
             containerization/Sources/ContainerizationArchive/ArchiveWriter.swift | head -20
 
-      - name: "L1-C: Asymmetry count"
+      # ── L1-C: Asymmetry count ─────────────────────────────────────────────────
+      - name: "L1-C: Asymmetry count — Reader=0 guard lines, Writer≥1"
         run: |
-          reader_guard=$(grep -c "starts(with\|hasPrefix\|containment\|resolvedFull" \
-            containerization/Sources/ContainerizationArchive/ArchiveReader.swift 2>/dev/null || true)
-          writer_guard=$(grep -c "starts(with\|hasPrefix\|resolvedFull" \
-            containerization/Sources/ContainerizationArchive/ArchiveWriter.swift 2>/dev/null || true)
-          # grep -c may return multi-line output on some shells; take first token
-          reader_n=$(echo "$reader_guard" | head -1 | tr -d '[:space:]')
-          writer_n=$(echo "$writer_guard" | head -1 | tr -d '[:space:]')
+          reader_n=$(grep -c "starts(with\|hasPrefix\|containment\|resolvedFull" \
+            containerization/Sources/ContainerizationArchive/ArchiveReader.swift 2>/dev/null \
+            | head -1 | tr -d '[:space:]' || echo "0")
+          writer_n=$(grep -c "starts(with\|hasPrefix\|resolvedFull" \
+            containerization/Sources/ContainerizationArchive/ArchiveWriter.swift 2>/dev/null \
+            | head -1 | tr -d '[:space:]' || echo "0")
           echo "Reader containment-check lines : ${reader_n}"
           echo "Writer containment-check lines : ${writer_n}"
           if [ "${reader_n}" = "0" ]; then
-            echo "CONFIRMED: ArchiveReader has ZERO containment-check lines for symlink targets"
+            echo "L1 CONFIRMED: ArchiveReader has ZERO containment-check lines"
           fi
 
+      # ── L1-D: Call site evidence — production code uses extractContents() ────
+      - name: "L1-D: Confirmed production call sites for extractContents()"
+        run: |
+          echo "=== LinuxContainer.swift (container cp, macOS host) ==="
+          grep -n "extractContents\|ArchiveReader" \
+            containerization/Sources/Containerization/LinuxContainer.swift || true
+          echo ""
+          echo "=== ImageCommand.swift (cctl image load) ==="
+          grep -n "extractContents\|ArchiveReader" \
+            containerization/Sources/cctl/ImageCommand.swift || true
+          echo ""
+          echo "=== vminitd Server+GRPC.swift (container cp, Linux guest) ==="
+          grep -n "extractContents\|ArchiveReader\|RootfsResolver" \
+            containerization/vminitd/Sources/VminitdCore/Server+GRPC.swift || true
+          echo ""
+          echo "=== EXT4Unpacker.swift (NOT affected — writes to ext4 image, not host FS) ==="
+          grep -n "extractContents\|ArchiveReader" \
+            containerization/Sources/Containerization/Image/Unpacker/EXT4Unpacker.swift || true
+
+      # ── Install PoC test ──────────────────────────────────────────────────────
       - name: Install PoC Swift test
         run: |
           cp poc/Tests/ContainerizationOCITests/ArchiveSymlinkEscapeTest.swift \
              containerization/Tests/ContainerizationOCITests/ArchiveSymlinkEscapeTest.swift
 
+      # ── Write host sentinel file ──────────────────────────────────────────────
       - name: Write host sentinel file
         run: |
           echo "HOST_SECRET: SSH_PRIVATE_KEY=AAAAB3NzaC1yc2EAAAA_PROOF_OF_READ_OE1104408021505" \
@@ -74,30 +97,39 @@ jobs:
           echo "Sentinel written:"
           cat /tmp/poc_host_secret_OE1104408021505.txt
 
-      - name: Run ArchiveSymlinkEscapeTest
+      # ── L2/L3: Run PoC — no continue-on-error ────────────────────────────────
+      - name: "L2/L3: Run ArchiveSymlinkEscapeTest (dynamic proof)"
         run: |
           cd containerization
           swift test --filter ArchiveSymlinkEscapeTest 2>&1 | tee /tmp/poc_output.txt
-        continue-on-error: true
+          exit ${PIPESTATUS[0]}
 
-      - name: Evaluate results
+      # ── Verdict ───────────────────────────────────────────────────────────────
+      - name: Evaluate and emit verdict
+        if: always()
         run: |
-          echo "=== PoC output ==="
+          echo ""
+          echo "=== Full PoC output ==="
           cat /tmp/poc_output.txt
           echo ""
           echo "=== Verdict ==="
-          if grep -q "VULNERABILITY CONFIRMED\|HOST FILE READ VIA SYMLINK\|CONTAINMENT BROKEN" /tmp/poc_output.txt; then
+          if grep -q "VULNERABILITY CONFIRMED" /tmp/poc_output.txt && \
+             grep -q "HOST FILE READ VIA SYMLINK\|CONTAINMENT BROKEN" /tmp/poc_output.txt; then
             echo "[RESULT] VULNERABILITY CONFIRMED — OE1104408021505"
-            echo "[RESULT] ArchiveReader.extractContents() created an absolute symlink escaping rootfs"
-            echo "[RESULT] Host file read via symlink confirmed"
-          elif grep -q "WRITER GUARD BYPASSED" /tmp/poc_output.txt; then
-            echo "[RESULT] PARTIAL — Writer guard bypass confirmed; reader test may have failed"
-          elif grep -q "VULNERABILITY\|SYMLINK CREATED" /tmp/poc_output.txt; then
-            echo "[RESULT] PARTIAL — Symlink escape present; see output above"
+            echo "[RESULT] extractContents() placed absolute symlink escaping rootfs"
+            echo "[RESULT] Host file read via symlink — L2 + L3 dynamic proof complete"
+            echo "[RESULT] Call sites: LinuxContainer.swift:1575 / ImageCommand.swift:257"
+          elif grep -q "WRITER LOW-LEVEL BYPASS CONFIRMED" /tmp/poc_output.txt; then
+            echo "[RESULT] PARTIAL — Writer bypass confirmed; check main test output above"
+          elif grep -q "error:" /tmp/poc_output.txt; then
+            echo "[RESULT] COMPILE/TEST ERROR — see output above"
+            exit 1
           else
-            echo "[RESULT] TEST DID NOT REACH DYNAMIC PHASE — check Swift compile errors above"
+            echo "[RESULT] UNEXPECTED OUTPUT — see above"
+            exit 1
           fi
 
+      # ── Upload artifacts ──────────────────────────────────────────────────────
       - name: Upload PoC artifacts
         if: always()
         uses: actions/upload-artifact@v4
