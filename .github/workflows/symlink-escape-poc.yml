@@ -89,39 +89,17 @@ jobs:
       # This one-line patch widens the typealias so the whole package compiles.
       # It does NOT touch ContainerizationArchive or the PoC test file.
       - name: Patch ContainerizationOS Mount.swift for Swift 6.4 Linux
-        shell: python3 {0}
         run: |
-          import pathlib, re
-          p = pathlib.Path(
-              "containerization/Sources/ContainerizationOS/Mount/Mount.swift"
-          )
-          src = p.read_text()
-
-          # Swift 6.4 on Ubuntu exposes MS_* Glibc constants as UInt32, but the
+          # Swift 6.4 on Ubuntu exposes Glibc MS_* constants as UInt32, but the
           # original code passes them directly where Flag=Int is expected.
-          # Fix: explicitly cast every MS_* argument to Int() inside flagsDictionary.
-          # Pattern matches  .init(true, MS_FOO)  or  .init(false, MS_FOO | MS_BAR)
-          def add_int_cast(m):
-              boolean = m.group(1)   # "true" or "false"
-              val = m.group(2).strip()
-              if val == "0" or val.startswith("Int("):
-                  return m.group(0)
-              return f".init({boolean}, Int({val}))"
-
-          patched = re.sub(
-              r'\.init\((true|false),\s*(MS_[A-Z_]+(?:\s*\|\s*MS_[A-Z_]+)?)\)',
-              add_int_cast,
-              src,
-          )
-
-          p.write_text(patched)
-
-          # Verify
-          changed = [(i+1, l.rstrip()) for i, l in enumerate(patched.splitlines())
-                     if "Int(MS_" in l]
-          print(f"Patched {len(changed)} MS_* casts:")
-          for ln, line in changed[:5]:
-              print(f"  {ln}: {line.strip()}")
+          # Fix: wrap every MS_* argument inside .init() with an explicit Int() cast.
+          # Handles both  .init(false, MS_FOO)  and  .init(false, MS_FOO | MS_BAR)
+          sed -i -E \
+            's/\.init\((true|false), (MS_[A-Z_]+( \| MS_[A-Z_]+)?)\)/.init(\1, Int(\2))/g' \
+            containerization/Sources/ContainerizationOS/Mount/Mount.swift
+          echo "=== Patched MS_* casts (sample) ==="
+          grep -n "Int(MS_" \
+            containerization/Sources/ContainerizationOS/Mount/Mount.swift | head -5
 
       # ── Install PoC test ──────────────────────────────────────────────────────
       - name: Install PoC Swift test
